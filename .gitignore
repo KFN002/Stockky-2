@@ -1,0 +1,11 @@
+node_modules/
+.next/
+out/
+dist/
+coverage/
+.pnpm-store/
+tsconfig.tsbuildinfo
+
+.env
+.env.*
+!.env.example

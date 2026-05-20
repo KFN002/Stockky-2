@@ -1,0 +1,10 @@
+.git
+.idea
+coverage
+dist
+out
+tsconfig.tsbuildinfo
+
+.env
+.env.*
+!.env.example
