@@ -166,30 +166,38 @@ export function StockList() {
             return (
               <div
                 key={stock.symbol}
-                onClick={() => !isDelisted && selectStock(stock.symbol)}
-                role="button"
-                tabIndex={isDelisted ? -1 : 0}
-                onKeyDown={(e) => e.key === 'Enter' && !isDelisted && selectStock(stock.symbol)}
                 className={cn(
-                  'w-full p-2.5 rounded-lg transition-all text-left group',
+                  'relative w-full p-2.5 rounded-lg transition-all text-left group',
                   isDelisted 
                     ? 'opacity-50 cursor-not-allowed bg-destructive/10' 
                     : 'cursor-pointer hover:bg-secondary/80',
                   !isDelisted && isSelected ? 'bg-secondary ring-1 ring-primary' : !isDelisted && 'bg-secondary/40'
                 )}
               >
-                <div className="flex items-center gap-2">
+                {!isDelisted && (
+                  <button
+                    type="button"
+                    aria-label={`Select ${stock.symbol}, ${stock.name}`}
+                    aria-pressed={isSelected}
+                    onClick={() => selectStock(stock.symbol)}
+                    className="absolute inset-0 z-0 rounded-lg"
+                  />
+                )}
+                <div className="pointer-events-none relative z-[1] flex items-center gap-2">
                   {/* Watchlist Star / Delisted Warning */}
                   {isDelisted ? (
                     <AlertTriangle className="w-3.5 h-3.5 text-destructive shrink-0" />
                   ) : (
                     <button
+                      type="button"
+                      aria-label={`${isInWatchlist ? 'Remove' : 'Add'} ${stock.symbol} ${isInWatchlist ? 'from' : 'to'} watchlist`}
                       onClick={(e) => {
                         e.stopPropagation()
                         toggleWatchlist(stock.symbol)
                       }}
                       className={cn(
-                        'shrink-0 opacity-0 group-hover:opacity-100 transition-opacity',
+                        'pointer-events-auto relative z-10 rounded-sm',
+                        'shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity',
                         isInWatchlist && 'opacity-100'
                       )}
                     >

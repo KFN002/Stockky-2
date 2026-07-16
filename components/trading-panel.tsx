@@ -36,11 +36,14 @@ export function TradingPanel() {
   
   if (!stock) return null
   
-  const shareCount = parseInt(shares) || 0
+  const parsedShares = Number(shares)
+  const shareCount = Number.isSafeInteger(parsedShares) && parsedShares > 0 && parsedShares <= 1_000_000
+    ? parsedShares
+    : 0
   const totalCost = shareCount * stock.price
   const INITIAL_CASH = 100000
   const availableMargin = marginEnabled ? INITIAL_CASH * 0.5 - marginUsed : 0
-  const maxBuyShares = Math.floor((cash + availableMargin) / stock.price)
+  const maxBuyShares = Math.min(1_000_000, Math.max(0, Math.floor((cash + availableMargin) / stock.price)))
   const maxSellShares = longPosition?.shares || 0
   const maxShortShares = marginEnabled ? Math.floor(availableMargin / (stock.price * 0.5)) : 0
   const maxCoverShares = shortPosition?.shares || 0
@@ -62,12 +65,12 @@ export function TradingPanel() {
         setShares('')
       }
     } else {
-      const targetPrice = parseFloat(limitPrice)
-      if (!targetPrice || targetPrice <= 0) {
+      const targetPrice = Number(limitPrice)
+      if (!Number.isFinite(targetPrice) || targetPrice <= 0) {
         toast.error('Enter a valid target price')
         return
       }
-      placeLimitOrder({
+      const placed = placeLimitOrder({
         symbol: selectedSymbol,
         type: 'buy',
         orderType: orderType === 'limit' ? 'limit' : 'stop',
@@ -75,6 +78,10 @@ export function TradingPanel() {
         targetPrice,
         isShort: false,
       })
+      if (!placed) {
+        toast.error('Order could not be placed')
+        return
+      }
       toast.success(`${orderType === 'limit' ? 'Limit' : 'Stop'} buy order placed`)
       setShares('')
       setLimitPrice('')
@@ -98,12 +105,12 @@ export function TradingPanel() {
         setShares('')
       }
     } else {
-      const targetPrice = parseFloat(limitPrice)
-      if (!targetPrice || targetPrice <= 0) {
+      const targetPrice = Number(limitPrice)
+      if (!Number.isFinite(targetPrice) || targetPrice <= 0) {
         toast.error('Enter a valid target price')
         return
       }
-      placeLimitOrder({
+      const placed = placeLimitOrder({
         symbol: selectedSymbol,
         type: 'sell',
         orderType: orderType === 'limit' ? 'limit' : 'stop',
@@ -111,6 +118,10 @@ export function TradingPanel() {
         targetPrice,
         isShort: false,
       })
+      if (!placed) {
+        toast.error('Order could not be placed')
+        return
+      }
       toast.success(`${orderType === 'limit' ? 'Limit' : 'Stop'} sell order placed`)
       setShares('')
       setLimitPrice('')
@@ -234,13 +245,17 @@ export function TradingPanel() {
           </div>
           
           <div>
-            <label className="text-xs text-muted-foreground">Shares</label>
+            <label htmlFor="buy-shares" className="text-xs text-muted-foreground">Shares</label>
             <Input
+              id="buy-shares"
               type="number"
               value={shares}
               onChange={(e) => setShares(e.target.value)}
               placeholder="0"
               min={0}
+              max={1000000}
+              step={1}
+              inputMode="numeric"
               className="mt-1 h-9"
             />
             <button
@@ -253,15 +268,18 @@ export function TradingPanel() {
           
           {orderType !== 'market' && (
             <div>
-              <label className="text-xs text-muted-foreground">
+              <label htmlFor="buy-target" className="text-xs text-muted-foreground">
                 {orderType === 'limit' ? 'Buy at or below' : 'Buy when price reaches'}
               </label>
               <Input
+                id="buy-target"
                 type="number"
                 value={limitPrice}
                 onChange={(e) => setLimitPrice(e.target.value)}
                 placeholder={stock.price.toFixed(2)}
                 step="0.01"
+                min="0.01"
+                inputMode="decimal"
                 className="mt-1 h-9"
               />
             </div>
@@ -311,13 +329,17 @@ export function TradingPanel() {
           </div>
           
           <div>
-            <label className="text-xs text-muted-foreground">Shares</label>
+            <label htmlFor="sell-shares" className="text-xs text-muted-foreground">Shares</label>
             <Input
+              id="sell-shares"
               type="number"
               value={shares}
               onChange={(e) => setShares(e.target.value)}
               placeholder="0"
               min={0}
+              max={1000000}
+              step={1}
+              inputMode="numeric"
               className="mt-1 h-9"
             />
             {maxSellShares > 0 && (
@@ -332,15 +354,18 @@ export function TradingPanel() {
           
           {orderType !== 'market' && (
             <div>
-              <label className="text-xs text-muted-foreground">
+              <label htmlFor="sell-target" className="text-xs text-muted-foreground">
                 {orderType === 'limit' ? 'Sell at or above' : 'Sell when price drops to'}
               </label>
               <Input
+                id="sell-target"
                 type="number"
                 value={limitPrice}
                 onChange={(e) => setLimitPrice(e.target.value)}
                 placeholder={stock.price.toFixed(2)}
                 step="0.01"
+                min="0.01"
+                inputMode="decimal"
                 className="mt-1 h-9"
               />
             </div>
@@ -421,13 +446,17 @@ export function TradingPanel() {
               ) : null}
               
               <div>
-                <label className="text-xs text-muted-foreground">Shares to {shortPosition ? 'Cover' : 'Short'}</label>
+                <label htmlFor="short-shares" className="text-xs text-muted-foreground">Shares to {shortPosition ? 'Cover' : 'Short'}</label>
                 <Input
+                  id="short-shares"
                   type="number"
                   value={shares}
                   onChange={(e) => setShares(e.target.value)}
                   placeholder="0"
                   min={0}
+                  max={1000000}
+                  step={1}
+                  inputMode="numeric"
                   className="mt-1 h-9"
                 />
                 <button

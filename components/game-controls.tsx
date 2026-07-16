@@ -47,8 +47,11 @@ export function GameControls() {
   const winStreak = useGameStore((state) => state.winStreak)
   const totalTrades = useGameStore((state) => state.totalTrades)
   const profitableTrades = useGameStore((state) => state.profitableTrades)
+  const hasShortPositions = useGameStore((state) => state.positions.some((position) => position.isShort))
+  const hasMarginExposure = marginUsed > 0 || hasShortPositions
 
   const speeds = [
+    { label: '½x', value: 0.5 },
     { label: '1x', value: 1 },
     { label: '2x', value: 2 },
     { label: '5x', value: 5 },
@@ -62,9 +65,9 @@ export function GameControls() {
   const winRate = totalTrades > 0 ? ((profitableTrades / totalTrades) * 100).toFixed(0) : '0'
 
   return (
-    <div className="flex items-center gap-2 flex-wrap">
+    <div className="flex w-full items-center gap-2 flex-wrap sm:w-auto">
       {/* Game Mode Selector */}
-      <div className="flex items-center gap-0.5 bg-secondary/50 rounded-lg p-0.5">
+      <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-secondary/50 p-0.5">
         {gameModes.map((gm) => {
           const Icon = gm.icon
           return (
@@ -80,7 +83,7 @@ export function GameControls() {
               title={gm.description}
             >
               <Icon className={cn('w-3 h-3', gameMode === gm.mode && gm.color)} />
-              <span className="hidden sm:inline">{gm.label}</span>
+              <span>{gm.label}</span>
             </button>
           )
         })}
@@ -155,11 +158,14 @@ export function GameControls() {
       {gameMode !== 'survival' && gameMode !== 'zen' && (
         <button
           onClick={toggleMargin}
+          disabled={marginEnabled && hasMarginExposure}
+          title={marginEnabled && hasMarginExposure ? 'Close margin-backed and short positions before disabling margin' : 'Toggle margin trading'}
           className={cn(
             'flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-medium transition-colors',
             marginEnabled
               ? 'bg-accent/20 text-accent border border-accent/30'
-              : 'bg-secondary text-muted-foreground hover:text-foreground'
+              : 'bg-secondary text-muted-foreground hover:text-foreground',
+            marginEnabled && hasMarginExposure && 'cursor-not-allowed opacity-60'
           )}
         >
           {marginEnabled ? (

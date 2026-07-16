@@ -4,6 +4,9 @@ import './globals.css'
 export const metadata: Metadata = {
   title: 'Stockky 2 - Ultimate Trading Simulator',
   description: 'The ultimate stock market simulation game. Trade 50+ stocks, survive market crashes, unlock achievements, and become a trading legend.',
+  applicationName: 'Stockky 2',
+  referrer: 'no-referrer',
+  robots: { index: false, follow: false, nocache: true },
   icons: {
     icon: [
       {

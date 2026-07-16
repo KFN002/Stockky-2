@@ -3,7 +3,6 @@
 import { useState } from 'react'
 import { useGameStore } from '@/lib/game-store'
 import { Card } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { 
   Trophy, Lock, Gem, TrendingUp, DollarSign, Sparkles, Shield, Calendar, 
@@ -50,6 +49,8 @@ export function Achievements() {
     <Card className="p-3">
       <button
         onClick={() => setIsExpanded(!isExpanded)}
+        aria-expanded={isExpanded}
+        aria-controls="achievement-grid"
         className="w-full flex items-center justify-between mb-2"
       >
         <div className="flex items-center gap-2">
@@ -61,26 +62,26 @@ export function Achievements() {
         </div>
         <div className="flex items-center gap-2">
           {/* Progress bar */}
-          <div className="hidden sm:block w-24 h-1.5 bg-secondary rounded-full overflow-hidden">
+          <div className="hidden sm:block w-24 h-1.5 bg-secondary rounded-full overflow-hidden" role="progressbar" aria-label="Achievement progress" aria-valuemin={0} aria-valuemax={totalCount} aria-valuenow={unlockedCount}>
             <div 
               className="h-full bg-accent transition-all duration-500"
               style={{ width: `${progressPercent}%` }}
             />
           </div>
-          <Button variant="ghost" size="sm" className="h-6 w-6 p-0">
+          <span className="grid h-6 w-6 place-items-center" aria-hidden="true">
             {isExpanded ? (
               <ChevronUp className="w-4 h-4" />
             ) : (
               <ChevronDown className="w-4 h-4" />
             )}
-          </Button>
+          </span>
         </div>
       </button>
       
       <div className={cn(
         'grid gap-1.5 transition-all duration-300',
         isExpanded ? 'grid-cols-5 sm:grid-cols-10 md:grid-cols-20' : 'grid-cols-7 sm:grid-cols-14'
-      )}>
+      )} id="achievement-grid">
         {visibleAchievements.map((achievement) => {
           const isUnlocked = unlockedAchievements.includes(achievement.id)
           const Icon = iconMap[achievement.icon] || Trophy

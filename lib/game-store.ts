@@ -104,7 +104,7 @@ interface GameActions {
   sellStock: (symbol: string, shares: number) => boolean
   shortStock: (symbol: string, shares: number) => boolean
   coverShort: (symbol: string, shares: number) => boolean
-  placeLimitOrder: (order: Omit<LimitOrder, 'id' | 'createdAt'>) => void
+  placeLimitOrder: (order: Omit<LimitOrder, 'id' | 'createdAt'>) => boolean
   cancelLimitOrder: (orderId: string) => void
   toggleWatchlist: (symbol: string) => void
   selectStock: (symbol: string) => void
@@ -415,6 +415,23 @@ const createInitialStocks = (): Stock[] => {
 
 const INITIAL_CASH = 100000
 const MARGIN_CALL_THRESHOLD = 0.3
+const MAX_ORDER_SHARES = 1_000_000
+const MAX_PENDING_ORDERS = 100
+const ALLOWED_GAME_SPEEDS = new Set([0.5, 1, 2, 5, 10])
+
+const isValidShareCount = (shares: number): boolean =>
+  Number.isSafeInteger(shares) && shares > 0 && shares <= MAX_ORDER_SHARES
+
+const isValidPrice = (price: number): boolean =>
+  Number.isFinite(price) && price > 0 && price <= Number.MAX_SAFE_INTEGER
+
+const createId = (prefix: string): string =>
+  `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+
+const getShortMarginRequirement = (positions: Position[]): number =>
+  positions
+    .filter((position) => position.isShort)
+    .reduce((total, position) => total + position.avgPrice * position.shares * 0.5, 0)
 
 interface GameStore extends GameState, GameActions {
   isInitialized: boolean
@@ -467,6 +484,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   setGameMode: (mode: GameMode) => {
     const state = get()
+    if (state.gameMode === mode || !['sandbox', 'challenge', 'survival', 'chaos', 'zen'].includes(mode)) return
     let newCash = INITIAL_CASH
     let newMarginEnabled = false
     
@@ -475,6 +493,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     } else if (mode === 'survival') {
       newCash = 25000
       newMarginEnabled = true
+    } else if (mode === 'chaos') {
+      newCash = 75000
     }
     
     set({
@@ -483,11 +503,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
       totalValue: newCash,
       positions: [],
       transactions: [],
+      limitOrders: [],
       marginEnabled: newMarginEnabled,
+      marginUsed: 0,
+      marginCallWarning: false,
       stocks: initializeStocks(Date.now()),
       newsEvents: [],
+      availableIPOs: [...potentialIPOs],
+      activePowerUps: [],
       unlockedAchievements: state.unlockedAchievements,
       daysPassed: 0,
+      gameSpeed: mode === 'zen' ? 0.5 : 1,
       isRunning: true,
     })
   },
@@ -495,7 +521,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   buyStock: (symbol: string, shares: number) => {
     const state = get()
     const stock = state.stocks.find((s) => s.symbol === symbol)
-    if (!stock || stock.isDelisted) return false
+    if (!stock || stock.isDelisted || !isValidShareCount(shares) || !isValidPrice(stock.price)) return false
     
     const cost = stock.price * shares
     const availableCash = state.marginEnabled ? state.cash + (INITIAL_CASH * 0.5 - state.marginUsed) : state.cash
@@ -522,7 +548,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const isIPO = state.availableIPOs.some(ipo => ipo.symbol === symbol)
     
     const transaction: Transaction = {
-      id: Date.now().toString(),
+      id: createId('trade'),
       symbol,
       type: isIPO ? 'ipo' : 'buy',
       shares,
@@ -536,6 +562,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       positions: newPositions,
       transactions: [transaction, ...state.transactions].slice(0, 100),
     })
+    set({ totalValue: get().calculateTotalValue() })
     
     return true
   },
@@ -545,7 +572,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const stock = state.stocks.find((s) => s.symbol === symbol)
     const position = state.positions.find((p) => p.symbol === symbol && !p.isShort)
     
-    if (!stock || !position || position.shares < shares) return false
+    if (!stock || stock.isDelisted || !position || !isValidShareCount(shares) || position.shares < shares || !isValidPrice(stock.price)) return false
     
     const revenue = stock.price * shares
     const remainingShares = position.shares - shares
@@ -558,7 +585,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           )
     
     const transaction: Transaction = {
-      id: Date.now().toString(),
+      id: createId('trade'),
       symbol,
       type: 'sell',
       shares,
@@ -568,8 +595,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     
     let newCash = state.cash
     let newMargin = state.marginUsed
-    if (state.marginUsed > 0) {
-      const marginPayment = Math.min(revenue, state.marginUsed)
+    const shortMarginRequirement = getShortMarginRequirement(state.positions)
+    const repayableMarginDebt = Math.max(0, state.marginUsed - shortMarginRequirement)
+    if (repayableMarginDebt > 0) {
+      const marginPayment = Math.min(revenue, repayableMarginDebt)
       newMargin -= marginPayment
       newCash += revenue - marginPayment
     } else {
@@ -581,7 +610,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
       marginUsed: newMargin,
       positions: newPositions,
       transactions: [transaction, ...state.transactions].slice(0, 100),
+      totalTrades: state.totalTrades + 1,
+      profitableTrades: state.profitableTrades + (stock.price >= position.avgPrice ? 1 : 0),
+      winStreak: stock.price >= position.avgPrice ? state.winStreak + 1 : 0,
+      lossStreak: stock.price < position.avgPrice ? state.lossStreak + 1 : 0,
     })
+    set({ totalValue: get().calculateTotalValue() })
     
     return true
   },
@@ -591,7 +625,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (!state.marginEnabled) return false
     
     const stock = state.stocks.find((s) => s.symbol === symbol)
-    if (!stock || stock.isDelisted) return false
+    if (!stock || stock.isDelisted || !isValidShareCount(shares) || !isValidPrice(stock.price)) return false
     
     const marginRequired = stock.price * shares * 0.5
     const availableMargin = INITIAL_CASH * 0.5 - state.marginUsed
@@ -613,7 +647,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
     
     const transaction: Transaction = {
-      id: Date.now().toString(),
+      id: createId('trade'),
       symbol,
       type: 'short',
       shares,
@@ -627,6 +661,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       positions: newPositions,
       transactions: [transaction, ...state.transactions].slice(0, 100),
     })
+    set({ totalValue: get().calculateTotalValue() })
     
     return true
   },
@@ -636,7 +671,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const stock = state.stocks.find((s) => s.symbol === symbol)
     const position = state.positions.find((p) => p.symbol === symbol && p.isShort)
     
-    if (!stock || !position || position.shares < shares) return false
+    if (!stock || stock.isDelisted || !position || !isValidShareCount(shares) || position.shares < shares || !isValidPrice(stock.price)) return false
     
     const cost = stock.price * shares
     if (cost > state.cash) return false
@@ -652,7 +687,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           )
     
     const transaction: Transaction = {
-      id: Date.now().toString(),
+      id: createId('trade'),
       symbol,
       type: 'cover',
       shares,
@@ -665,19 +700,37 @@ export const useGameStore = create<GameStore>((set, get) => ({
       marginUsed: Math.max(0, state.marginUsed - marginReleased),
       positions: newPositions,
       transactions: [transaction, ...state.transactions].slice(0, 100),
+      totalTrades: state.totalTrades + 1,
+      profitableTrades: state.profitableTrades + (stock.price <= position.avgPrice ? 1 : 0),
+      winStreak: stock.price <= position.avgPrice ? state.winStreak + 1 : 0,
+      lossStreak: stock.price > position.avgPrice ? state.lossStreak + 1 : 0,
     })
+    set({ totalValue: get().calculateTotalValue() })
     
     return true
   },
 
   placeLimitOrder: (order) => {
     const state = get()
+    const stock = state.stocks.find((item) => item.symbol === order.symbol)
+    if (
+      !stock ||
+      stock.isDelisted ||
+      state.limitOrders.length >= MAX_PENDING_ORDERS ||
+      !isValidShareCount(order.shares) ||
+      !isValidPrice(order.targetPrice) ||
+      !['buy', 'sell'].includes(order.type) ||
+      !['limit', 'stop'].includes(order.orderType) ||
+      (order.isShort && !state.marginEnabled)
+    ) return false
+
     const newOrder: LimitOrder = {
       ...order,
-      id: Date.now().toString(),
+      id: createId('order'),
       createdAt: Date.now(),
     }
     set({ limitOrders: [...state.limitOrders, newOrder] })
+    return true
   },
 
   cancelLimitOrder: (orderId: string) => {
@@ -687,6 +740,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   toggleWatchlist: (symbol: string) => {
     const state = get()
+    if (!state.stocks.some((stock) => stock.symbol === symbol && !stock.isDelisted)) return
     const isInWatchlist = state.watchlist.includes(symbol)
     set({
       watchlist: isInWatchlist
@@ -696,10 +750,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   selectStock: (symbol: string) => {
+    if (!get().stocks.some((stock) => stock.symbol === symbol && !stock.isDelisted)) return
     set({ selectedStock: symbol })
   },
 
   setGameSpeed: (speed: number) => {
+    if (!ALLOWED_GAME_SPEEDS.has(speed)) return
     set({ gameSpeed: speed })
   },
 
@@ -708,7 +764,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   toggleMargin: () => {
-    set((state) => ({ marginEnabled: !state.marginEnabled }))
+    set((state) => {
+      const hasOpenMarginExposure = state.marginUsed > 0 || state.positions.some((position) => position.isShort)
+      if (state.marginEnabled && hasOpenMarginExposure) return state
+      return { marginEnabled: !state.marginEnabled }
+    })
   },
 
   updatePrices: () => {
@@ -723,7 +783,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
     
     // World event check (1.5% chance)
     let worldEvent: NewsEvent | null = null
-    const worldEventChance = state.gameMode === 'survival' ? 0.025 : 0.015
+    const worldEventChance = state.gameMode === 'chaos'
+      ? 0.06
+      : state.gameMode === 'survival'
+        ? 0.025
+        : state.gameMode === 'zen'
+          ? 0.003
+          : 0.015
     if (Math.random() < worldEventChance) {
       const isPositive = Math.random() < 0.35
       const events = isPositive ? worldEvents.positive : worldEvents.negative
@@ -748,7 +814,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     
     // Regular news event check (6% chance)
     let activeNews: NewsEvent | null = null
-    if (!worldEvent && Math.random() < 0.06) {
+    const newsEventChance = state.gameMode === 'chaos' ? 0.2 : state.gameMode === 'zen' ? 0.02 : 0.06
+    if (!worldEvent && Math.random() < newsEventChance) {
       const impact = Math.random() < 0.4 ? 'positive' : Math.random() < 0.7 ? 'negative' : 'neutral'
       const headlines = newsHeadlines[impact]
       const newsItem = headlines[Math.floor(Math.random() * headlines.length)]
@@ -858,7 +925,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       const sentimentMod = newSentiment === 'bullish' ? 1.2 : newSentiment === 'bearish' ? 0.8 : 1
       
       let trend = Math.random() > 0.5 ? 1 : -1
-      let magnitude = Math.random() * stock.volatility * sentimentMod
+      const modeVolatility = state.gameMode === 'chaos' ? 1.8 : state.gameMode === 'zen' ? 0.35 : 1
+      let magnitude = Math.random() * stock.volatility * sentimentMod * modeVolatility
       
       if (worldEvent) {
         const severityMultiplier = worldEvent.severity === 'catastrophic' ? 1.5 : worldEvent.severity === 'major' ? 1.2 : 1
@@ -905,8 +973,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
     
     // Check limit orders
-    const { limitOrders, buyStock, sellStock, shortStock, coverShort } = get()
-    const executedOrders: string[] = []
+    const { limitOrders } = get()
+    const triggeredOrders: LimitOrder[] = []
     
     limitOrders.forEach((order) => {
       const stock = newStocks.find((s) => s.symbol === order.symbol)
@@ -922,14 +990,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       }
       
       if (shouldExecute) {
-        if (order.isShort) {
-          if (order.type === 'buy') coverShort(order.symbol, order.shares)
-          else shortStock(order.symbol, order.shares)
-        } else {
-          if (order.type === 'buy') buyStock(order.symbol, order.shares)
-          else sellStock(order.symbol, order.shares)
-        }
-        executedOrders.push(order.id)
+        triggeredOrders.push(order)
       }
     })
     
@@ -991,15 +1052,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return total + (stock ? stock.price * pos.shares : 0)
     }, 0)
     
-    const shortPositionsValue = newPositions.filter(p => p.isShort).reduce((total, pos) => {
+    const shortPositionsLiability = newPositions.filter(p => p.isShort).reduce((total, pos) => {
       const stock = newStocks.find((s) => s.symbol === pos.symbol)
-      if (!stock) return total
-      const originalValue = pos.avgPrice * pos.shares
-      const currentValue = stock.price * pos.shares
-      return total + (originalValue - currentValue)
+      return total + (stock ? stock.price * pos.shares : 0)
     }, 0)
-    
-    const newTotalValue = state.cash + dividendCash - interestCharge + longPositionsValue + shortPositionsValue - state.marginUsed
+    const shortMarginRequirement = getShortMarginRequirement(newPositions)
+    const borrowedMarginDebt = Math.max(0, state.marginUsed - shortMarginRequirement)
+    const newTotalValue = state.cash + dividendCash - interestCharge + longPositionsValue - shortPositionsLiability - borrowedMarginDebt
     
     // Margin call check
     let marginCallTriggered = false
@@ -1020,8 +1079,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
           if (!stock) continue
           
           const value = stock.price * pos.shares
-          newCash += value
-          newMarginUsed = Math.max(0, newMarginUsed - value * 0.5)
+          const repayableDebt = Math.max(0, newMarginUsed - shortMarginRequirement)
+          const marginPayment = Math.min(value, repayableDebt)
+          newCash += value - marginPayment
+          newMarginUsed = Math.max(shortMarginRequirement, newMarginUsed - marginPayment)
           
           marginCallTransactions.push({
             id: `margin-${Date.now()}-${pos.symbol}`,
@@ -1032,7 +1093,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
             timestamp: Date.now(),
           })
           
-          const newEquity = newCash + shortPositionsValue - newMarginUsed
+          const remainingBorrowedDebt = Math.max(0, newMarginUsed - shortMarginRequirement)
+          const newEquity = newCash - shortPositionsLiability - remainingBorrowedDebt
           if (newMarginUsed === 0 || newEquity / newMarginUsed >= MARGIN_CALL_THRESHOLD) break
         }
         
@@ -1127,7 +1189,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       cash: newCash,
       marginUsed: newMarginUsed,
       positions: newPositions,
-      limitOrders: state.limitOrders.filter((o) => !executedOrders.includes(o.id)),
+      limitOrders: state.limitOrders,
       newsEvents: newsUpdates.slice(0, 25),
       transactions: [
         ...splitTransactions,
@@ -1145,20 +1207,47 @@ export const useGameStore = create<GameStore>((set, get) => ({
         : state.availableIPOs,
       highScore: Math.max(state.highScore, newTotalValue),
     })
+
+    // Execute triggered orders only after publishing the new market prices. Keeping
+    // failed orders pending avoids silently discarding orders without funds/shares.
+    const executedOrderIds: string[] = []
+    triggeredOrders.forEach((order) => {
+      const current = get()
+      const succeeded = order.isShort
+        ? order.type === 'buy'
+          ? current.coverShort(order.symbol, order.shares)
+          : current.shortStock(order.symbol, order.shares)
+        : order.type === 'buy'
+          ? current.buyStock(order.symbol, order.shares)
+          : current.sellStock(order.symbol, order.shares)
+
+      if (succeeded) executedOrderIds.push(order.id)
+    })
+
+    if (executedOrderIds.length > 0) {
+      set((current) => ({
+        limitOrders: current.limitOrders.filter((order) => !executedOrderIds.includes(order.id)),
+        totalValue: current.calculateTotalValue(),
+      }))
+    }
   },
 
   calculateTotalValue: () => {
     const state = get()
     const positionsValue = state.positions.reduce((total, pos) => {
       const stock = state.stocks.find((s) => s.symbol === pos.symbol)
-      return total + (stock ? stock.price * pos.shares : 0)
+      if (!stock) return total
+      return pos.isShort
+        ? total - stock.price * pos.shares
+        : total + stock.price * pos.shares
     }, 0)
-    return state.cash + positionsValue
+    const borrowedMarginDebt = Math.max(0, state.marginUsed - getShortMarginRequirement(state.positions))
+    return state.cash + positionsValue - borrowedMarginDebt
   },
 
   usePowerUp: (powerUpId: string, cost: number) => {
     const state = get()
-    if (state.cash < cost || state.activePowerUps.includes(powerUpId)) {
+    if (!powerUpId || !isValidPrice(cost) || state.cash < cost || state.activePowerUps.includes(powerUpId)) {
       return false
     }
     
@@ -1166,6 +1255,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       cash: state.cash - cost,
       activePowerUps: [...state.activePowerUps, powerUpId],
     })
+    set({ totalValue: get().calculateTotalValue() })
     
     // Auto-clear power-ups after duration
     setTimeout(() => {

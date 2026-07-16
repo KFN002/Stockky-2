@@ -15,10 +15,11 @@ export function Portfolio() {
   const marginCallWarning = useGameStore((state) => state.marginCallWarning)
   const daysPassed = useGameStore((state) => state.daysPassed)
   const marketSentiment = useGameStore((state) => state.marketSentiment)
+  const gameMode = useGameStore((state) => state.gameMode)
   
-  const INITIAL_CASH = 100000
-  const totalReturn = totalValue - INITIAL_CASH
-  const totalReturnPercent = (totalReturn / INITIAL_CASH) * 100
+  const startingCash = gameMode === 'challenge' ? 50000 : gameMode === 'survival' ? 25000 : gameMode === 'chaos' ? 75000 : 100000
+  const totalReturn = totalValue - startingCash
+  const totalReturnPercent = (totalReturn / startingCash) * 100
   const isPositive = totalReturn >= 0
   
   const longPositions = positions.filter(p => !p.isShort)
@@ -56,7 +57,7 @@ export function Portfolio() {
   const metalPercent = totalValue > 0 ? (metalValue / totalValue) * 100 : 0
 
   return (
-    <div className="space-y-4">
+    <div className="portfolio-summary space-y-4">
       {/* Margin Call Warning */}
       {marginCallWarning && (
         <Card className="p-4 bg-destructive/20 border-destructive">

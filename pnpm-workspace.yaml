@@ -1,0 +1,6 @@
+allowBuilds:
+  # Image optimization is disabled in next.config.mjs, so native sharp scripts
+  # are unnecessary. Explicit denial also keeps installs non-interactive.
+  sharp: false
+overrides:
+  postcss: 8.5.15

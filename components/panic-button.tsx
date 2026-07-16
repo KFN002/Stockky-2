@@ -41,24 +41,24 @@ export function PanicButton() {
     
     longPositions.forEach(pos => {
       const stock = stocks.find(s => s.symbol === pos.symbol)
-      if (stock) {
-        sellStock(pos.symbol, pos.shares)
+      if (stock && sellStock(pos.symbol, pos.shares)) {
         totalProceeds += pos.shares * stock.price
         soldCount++
       }
     })
     
     shortPositions.forEach(pos => {
-      coverShort(pos.symbol, pos.shares)
-      soldCount++
+      if (coverShort(pos.symbol, pos.shares)) soldCount++
     })
     
     setIsConfirming(false)
     setCooldown(true)
     setTimeout(() => setCooldown(false), 5000)
     
-    toast.success('PANIC SELL EXECUTED!', {
-      description: `Closed ${soldCount} positions for $${totalProceeds.toLocaleString(undefined, { maximumFractionDigits: 0 })}`,
+    const failedCount = totalPositions - soldCount
+    const notify = failedCount === 0 ? toast.success : toast.warning
+    notify(failedCount === 0 ? 'PANIC SELL EXECUTED!' : 'Some positions could not be closed', {
+      description: `Closed ${soldCount} of ${totalPositions} positions for $${totalProceeds.toLocaleString(undefined, { maximumFractionDigits: 0 })}`,
       icon: <Skull className="w-4 h-4" />,
     })
   }
