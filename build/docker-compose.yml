@@ -1,49 +1,82 @@
 name: stockky-2
 
 services:
+  gateway:
+    image: nginx:1.31.3-alpine@sha256:4a73073bd557c65b759505da037898b61f1be6cbcc3c2c3aeac22d2a470c1752
+    user: "101:101"
+    entrypoint:
+      - nginx
+    command:
+      - -g
+      - daemon off;
+    depends_on:
+      game:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${STOCKKY_HOST_PORT:-3000}:8080"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    pids_limit: 64
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:8080/
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - edge
+      - internal
+
   game:
     image: stockky-2:latest
     build:
       context: ..
       dockerfile: build/Dockerfile
       args:
-        NODE_VERSION: 24-alpine
         PNPM_VERSION: 11.1.3
     environment:
       NODE_ENV: production
       NEXT_TELEMETRY_DISABLED: "1"
-      DATABASE_URL: postgres://stockky:${POSTGRES_PASSWORD:-stockky}@postgres:5432/stockky
-    depends_on:
-      postgres:
-        condition: service_healthy
-    expose:
-      - "3000"
-    restart: unless-stopped
-    networks:
-      - internal
-
-  postgres:
-    image: postgres:18-alpine
-    environment:
-      POSTGRES_DB: stockky
-      POSTGRES_USER: stockky
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stockky}
-    volumes:
-      - postgres-data:/var/lib/postgresql
-    expose:
-      - "5432"
+      ALLOWED_HOSTS: localhost,127.0.0.1,[::1]
+      SECURE_TRANSPORT: "false"
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    pids_limit: 128
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 10s
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/', {headers: {host: 'localhost'}}).then(r => {if (!r.ok) process.exit(1)}).catch(() => process.exit(1))"
+      interval: 30s
       timeout: 5s
-      retries: 5
+      retries: 3
+      start_period: 15s
     restart: unless-stopped
     networks:
       - internal
-
-volumes:
-  postgres-data:
 
 networks:
+  edge:
   internal:
     internal: true

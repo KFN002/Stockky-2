@@ -1,7 +1,10 @@
 .git
 .idea
+.next
+.pnpm-store
 coverage
 dist
+node_modules
 out
 tsconfig.tsbuildinfo
 

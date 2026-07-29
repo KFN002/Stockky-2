@@ -3,4 +3,5 @@ allowBuilds:
   # are unnecessary. Explicit denial also keeps installs non-interactive.
   sharp: false
 overrides:
-  postcss: 8.5.15
+  postcss: 8.5.19
+  sharp: 0.35.3
